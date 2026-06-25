@@ -1,28 +1,22 @@
 """
 utils/model_loader.py
-Loads the trained TensorFlow disease detection model and the
-Scikit-learn crop recommendation model once at startup, and
-provides prediction helper functions.
+Lazy-loads ML models once and provides prediction functions.
 """
-
 import pickle
 import numpy as np
-from tensorflow.keras.models import load_model
-from tensorflow.keras.preprocessing import image as keras_image
-
+import tensorflow as tf
 from config import Config
 
-# ----------------------------
-# Load models once (singleton pattern)
-# ----------------------------
+# ── Singletons ─────────────────────────────────────────────────────────────
 _disease_model = None
-_crop_model = None
+_crop_model    = None
+_crop_scaler   = None
 
 
 def get_disease_model():
     global _disease_model
     if _disease_model is None:
-        _disease_model = load_model(Config.DISEASE_MODEL_PATH)
+        _disease_model = tf.keras.models.load_model(Config.DISEASE_MODEL_PATH)
     return _disease_model
 
 
@@ -34,46 +28,44 @@ def get_crop_model():
     return _crop_model
 
 
-def predict_disease(image_path: str):
-    """
-    Predict plant disease from an image file path.
-    Returns (disease_name: str, confidence: float)
-    """
+def get_crop_scaler():
+    global _crop_scaler
+    if _crop_scaler is None:
+        with open(Config.CROP_SCALER_PATH, "rb") as f:
+            _crop_scaler = pickle.load(f)
+    return _crop_scaler
+
+
+# ── Disease prediction ──────────────────────────────────────────────────────
+def predict_disease(image_path: str) -> dict:
     model = get_disease_model()
+    image = tf.keras.utils.load_img(image_path, target_size=Config.DISEASE_IMG_SIZE)
+    arr   = tf.keras.utils.img_to_array(image)
+    arr   = np.expand_dims(arr, axis=0).astype("float32")
 
-    img = keras_image.load_img(image_path, target_size=Config.DISEASE_IMG_SIZE)
-    img_array = keras_image.img_to_array(img)
-    img_array = np.expand_dims(img_array, axis=0) / 255.0
+    preds      = model.predict(arr, verbose=0)
+    idx        = int(np.argmax(preds))
+    confidence = float(np.max(preds) * 100)
 
-    predictions = model.predict(img_array)
-    predicted_index = int(np.argmax(predictions[0]))
-    confidence = float(np.max(predictions[0]) * 100)
-
-    if predicted_index < len(Config.DISEASE_CLASSES):
-        disease_name = Config.DISEASE_CLASSES[predicted_index]
-    else:
-        disease_name = "Unknown"
-
-    return disease_name, round(confidence, 2)
+    return {
+        "disease_name": Config.DISEASE_CLASSES[idx],
+        "confidence":   round(confidence, 2),
+    }
 
 
-def predict_crop(features: dict):
+# ── Crop prediction ─────────────────────────────────────────────────────────
+CROP_FEATURES = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
+
+def predict_crop(features: dict) -> str:
     """
-    Predict recommended crop using N, P, K, temperature, humidity, ph, rainfall.
-    Returns crop_name: str
+    features: dict with keys N, P, K, temperature, humidity, ph, rainfall
+    Returns: recommended crop name as string
     """
-    model = get_crop_model()
+    model  = get_crop_model()
+    scaler = get_crop_scaler()
 
-    input_array = np.array([[
-        features["N"],
-        features["P"],
-        features["K"],
-        features["temperature"],
-        features["humidity"],
-        features["ph"],
-        features["rainfall"],
-    ]])
+    input_arr    = np.array([[features[f] for f in CROP_FEATURES]], dtype="float32")
+    input_scaled = scaler.transform(input_arr)   # scale before predicting
+    prediction   = model.predict(input_scaled)
 
-    prediction = model.predict(input_array)
-    crop_name = str(prediction[0])
-    return crop_name
+    return str(prediction[0])

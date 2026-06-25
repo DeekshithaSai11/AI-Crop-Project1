@@ -1,12 +1,12 @@
 import os
 import uuid
 from typing import Dict, Any
-
 import numpy as np
 import tensorflow as tf
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from PIL import Image
 from werkzeug.utils import secure_filename
+
 from routes.auth_routes import auth_bp
 from routes.dashboard_routes import dashboard_bp
 from routes.disease_routes import disease_bp
@@ -14,13 +14,14 @@ from routes.crop_routes import crop_bp
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = "agri_ai_secret_key_2026"
+
 app.register_blueprint(auth_bp)
 app.register_blueprint(dashboard_bp)
 app.register_blueprint(disease_bp)
 app.register_blueprint(crop_bp)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "model", "crop_disease_model.h5")
+MODEL_PATH = os.path.join(BASE_DIR, "models", "disease_model.h5")   # ← fixed path
 DATASET_DIR = os.path.join(BASE_DIR, "dataset", "Train")
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
@@ -28,7 +29,7 @@ IMG_SIZE = (224, 224)
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-# Load model once at startup
+# Load disease model once at startup
 model = tf.keras.models.load_model(MODEL_PATH)
 
 
@@ -147,7 +148,7 @@ def get_recommendation(disease_name: str) -> Dict[str, Any]:
         "tomato - healthy": {
             "remedy": "Keep the plant healthy with regular watering, balanced fertilization, and pest monitoring.",
             "prevention": "Inspect leaves weekly and maintain good airflow around the plant."
-        }
+        },
     }
 
     for key, data in remedies.items():
@@ -189,14 +190,15 @@ def predict():
         recommendation = get_recommendation(disease_name)
 
         result = {
-            "disease": disease_name,
-            "confidence": round(confidence, 2),
-            "status": determine_status(disease_name),
+            "disease":            disease_name,
+            "confidence":         round(confidence, 2),
+            "status":             determine_status(disease_name),
             "recommended_action": recommendation["remedy"],
-            "prevention": recommendation["prevention"],
-            "image_url": f"/uploads/{unique_name}",
+            "prevention":         recommendation["prevention"],
+            "image_url":          f"/uploads/{unique_name}",
         }
         return jsonify(result)
+
     except Exception as exc:
         return jsonify({"error": f"Prediction failed: {str(exc)}"}), 500
 
@@ -204,6 +206,21 @@ def predict():
 @app.route("/uploads/<filename>")
 def uploaded_file(filename: str):
     return send_from_directory(UPLOAD_DIR, filename)
+
+
+@app.errorhandler(404)
+def not_found(e):
+    return render_template("404.html"), 404
+
+
+@app.errorhandler(413)
+def too_large(e):
+    return jsonify({"error": "File too large. Maximum size is 5MB."}), 413
+
+
+@app.errorhandler(500)
+def server_error(e):
+    return render_template("500.html"), 500
 
 
 if __name__ == "__main__":

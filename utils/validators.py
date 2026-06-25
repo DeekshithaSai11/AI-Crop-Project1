@@ -1,55 +1,59 @@
 """
 utils/validators.py
-Input validation helpers for forms and API inputs.
+Input validation helpers.
 """
-
 import re
 
-EMAIL_REGEX = re.compile(r"^[\w\.\+\-]+\@[\w\-]+\.[a-zA-Z]{2,}$")
+
+def validate_email(email: str) -> bool:
+    return bool(re.match(r"^[\w\.-]+@[\w\.-]+\.\w+$", email))
 
 
-def is_valid_email(email: str) -> bool:
-    return bool(email) and bool(EMAIL_REGEX.match(email))
+def validate_username(username: str) -> bool:
+    return bool(re.match(r"^[a-zA-Z0-9_]{3,30}$", username))
 
 
-def is_valid_username(username: str) -> bool:
-    return bool(username) and 3 <= len(username) <= 30 and username.isalnum()
+def validate_password(password: str) -> bool:
+    return len(password) >= 6
 
 
-def is_valid_password(password: str) -> bool:
-    return bool(password) and len(password) >= 6
+def allowed_file(filename: str, allowed_extensions: set) -> bool:
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed_extensions
 
 
-def is_allowed_file(filename: str, allowed_extensions: set) -> bool:
-    return (
-        "." in filename
-        and filename.rsplit(".", 1)[1].lower() in allowed_extensions
-    )
-
-
-def validate_crop_input(data: dict):
+def validate_crop_inputs(data: dict):
     """
-    Validate crop recommendation input fields.
-    Returns (is_valid: bool, errors: list, parsed: dict)
+    Validates and parses the 7 crop input fields.
+    Returns (True, parsed_dict) on success or (False, error_message) on failure.
     """
-    required_fields = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
-    errors = []
+    FIELDS = {
+        "N":           (0,   140),
+        "P":           (5,   145),
+        "K":           (5,   205),
+        "temperature": (8.0,  44.0),
+        "humidity":    (14.0, 100.0),
+        "ph":          (3.5,  10.0),
+        "rainfall":    (20.0, 300.0),
+    }
+
     parsed = {}
-
-    for field in required_fields:
-        value = data.get(field)
-        if value is None or str(value).strip() == "":
-            errors.append(f"'{field}' is required.")
-            continue
+    for field, (low, high) in FIELDS.items():
+        raw = data.get(field, "").strip() if isinstance(data.get(field), str) else str(data.get(field, ""))
+        if raw == "" or raw == "None":
+            return False, f"'{field}' is required."
         try:
-            parsed[field] = float(value)
+            value = float(raw)
         except ValueError:
-            errors.append(f"'{field}' must be a number.")
+            return False, f"'{field}' must be a number."
+        if not (low <= value <= high):
+            return False, f"'{field}' must be between {low} and {high}."
+        parsed[field] = value
 
-    # Range sanity checks
-    if "ph" in parsed and not (0 <= parsed["ph"] <= 14):
-        errors.append("'ph' must be between 0 and 14.")
-    if "humidity" in parsed and not (0 <= parsed["humidity"] <= 100):
-        errors.append("'humidity' must be between 0 and 100.")
+    return True, parsed
+# Aliases for backward compatibility with auth_routes.py
+is_valid_email    = validate_email
+is_valid_username = validate_username
+is_valid_password = validate_password
 
-    return (len(errors) == 0, errors, parsed)
+# Alias for disease_routes.py
+is_allowed_file   = allowed_file
